@@ -44,8 +44,31 @@ try {
 	exit;
 }
 
-$query = "UPDATE users SET first_name = '" . $data->first_name . "', last_name = '" .  $data->surname . "' where user_id = " . $data->id . "";
-$result = mysqli_query($GLOBALS["___mysqli_ston"],  $query ) or die( '<pre>' . ((is_object($GLOBALS["___mysqli_ston"])) ? mysqli_error($GLOBALS["___mysqli_ston"]) : (($___mysqli_res = mysqli_connect_error()) ? $___mysqli_res : false)) . '</pre>' );
+// Validate the expected shape of the payload before touching the database.
+if ( !isset( $data->id ) || !is_numeric( $data->id )
+	|| !isset( $data->first_name ) || !is_string( $data->first_name )
+	|| !isset( $data->surname ) || !is_string( $data->surname ) ) {
+	$result = array (
+						"result" => "fail",
+						"error" => 'Invalid format, expecting "{id: {user ID}, first_name: "{first name}", surname: "{surname}"}'
+					);
+	echo json_encode( $result );
+	exit;
+}
+
+// Use a PDO prepared statement so that user-supplied values are bound as
+// parameters and can never be interpreted as SQL — preventing SQL injection.
+global $db;
+try {
+	$stmt = $db->prepare( 'UPDATE users SET first_name = :first_name, last_name = :surname WHERE user_id = :id' );
+	$stmt->bindValue( ':first_name', $data->first_name, PDO::PARAM_STR );
+	$stmt->bindValue( ':surname',    $data->surname,    PDO::PARAM_STR );
+	$stmt->bindValue( ':id',         (int)$data->id,    PDO::PARAM_INT );
+	$stmt->execute();
+} catch ( PDOException $e ) {
+	echo '<pre>' . htmlspecialchars( $e->getMessage() ) . '</pre>';
+	exit;
+}
 
 print json_encode (array ("result" => "ok"));
 exit;
