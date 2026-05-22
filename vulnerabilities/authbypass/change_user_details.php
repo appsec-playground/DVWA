@@ -44,8 +44,28 @@ try {
 	exit;
 }
 
-$query = "UPDATE users SET first_name = '" . $data->first_name . "', last_name = '" .  $data->surname . "' where user_id = " . $data->id . "";
-$result = mysqli_query($GLOBALS["___mysqli_ston"],  $query ) or die( '<pre>' . ((is_object($GLOBALS["___mysqli_ston"])) ? mysqli_error($GLOBALS["___mysqli_ston"]) : (($___mysqli_res = mysqli_connect_error()) ? $___mysqli_res : false)) . '</pre>' );
+// Validate required fields are present and that the user id is numeric before
+// running the update.  Using a prepared statement with bound parameters keeps
+// the supplied JSON values from being interpreted as SQL.
+if ( !isset( $data->id, $data->first_name, $data->surname ) || !is_numeric( $data->id ) ) {
+	$result = array (
+						"result" => "fail",
+						"error" => 'Invalid format, expecting "{id: {user ID}, first_name: "{first name}", surname: "{surname}"}'
+					);
+	echo json_encode( $result );
+	exit;
+}
+
+$user_id    = (int) $data->id;
+$first_name = (string) $data->first_name;
+$surname    = (string) $data->surname;
+
+$stmt = mysqli_prepare( $GLOBALS["___mysqli_ston"], "UPDATE users SET first_name = ?, last_name = ? WHERE user_id = ?" )
+	or die( '<pre>' . ((is_object($GLOBALS["___mysqli_ston"])) ? mysqli_error($GLOBALS["___mysqli_ston"]) : (($___mysqli_res = mysqli_connect_error()) ? $___mysqli_res : false)) . '</pre>' );
+mysqli_stmt_bind_param( $stmt, "ssi", $first_name, $surname, $user_id );
+mysqli_stmt_execute( $stmt )
+	or die( '<pre>' . ((is_object($GLOBALS["___mysqli_ston"])) ? mysqli_error($GLOBALS["___mysqli_ston"]) : (($___mysqli_res = mysqli_connect_error()) ? $___mysqli_res : false)) . '</pre>' );
+mysqli_stmt_close( $stmt );
 
 print json_encode (array ("result" => "ok"));
 exit;
