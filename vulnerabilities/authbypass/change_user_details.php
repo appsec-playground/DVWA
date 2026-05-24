@@ -44,8 +44,29 @@ try {
 	exit;
 }
 
-$query = "UPDATE users SET first_name = '" . $data->first_name . "', last_name = '" .  $data->surname . "' where user_id = " . $data->id . "";
-$result = mysqli_query($GLOBALS["___mysqli_ston"],  $query ) or die( '<pre>' . ((is_object($GLOBALS["___mysqli_ston"])) ? mysqli_error($GLOBALS["___mysqli_ston"]) : (($___mysqli_res = mysqli_connect_error()) ? $___mysqli_res : false)) . '</pre>' );
+// Use a PDO prepared statement so the user-controlled JSON fields are sent
+// as bound parameters rather than concatenated into the SQL string. This
+// prevents SQL injection via $data->first_name, $data->surname, and $data->id.
+global $db;
+
+try {
+	$first_name = isset($data->first_name) ? (string)$data->first_name : '';
+	$surname    = isset($data->surname)    ? (string)$data->surname    : '';
+	$user_id    = isset($data->id)         ? (int)$data->id            : 0;
+
+	$stmt = $db->prepare( 'UPDATE users SET first_name = :first_name, last_name = :surname WHERE user_id = :id' );
+	$stmt->bindParam( ':first_name', $first_name, PDO::PARAM_STR );
+	$stmt->bindParam( ':surname',    $surname,    PDO::PARAM_STR );
+	$stmt->bindParam( ':id',         $user_id,    PDO::PARAM_INT );
+	$stmt->execute();
+} catch (Exception $e) {
+	$result = array (
+						"result" => "fail",
+						"error"  => "Database error"
+					);
+	echo json_encode($result);
+	exit;
+}
 
 print json_encode (array ("result" => "ok"));
 exit;
