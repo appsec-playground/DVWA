@@ -2,6 +2,32 @@
 
 require_once ("token_library_high.php");
 
+function validate_url ($url) {
+	# Validate that the URL is well-formed and uses an allowlisted scheme.
+	# This prevents SSRF via dangerous schemes such as file://, gopher://,
+	# ftp://, dict://, etc., which curl would otherwise happily follow.
+	if (!is_string ($url) || $url === "") {
+		throw new Exception ("URL must be a non-empty string");
+	}
+	if (filter_var ($url, FILTER_VALIDATE_URL) === false) {
+		throw new Exception ("URL is not a valid URL: ${url}");
+	}
+	$scheme = parse_url ($url, PHP_URL_SCHEME);
+	if ($scheme === null || $scheme === false) {
+		throw new Exception ("URL is missing a scheme: ${url}");
+	}
+	$scheme = strtolower ($scheme);
+	$allowed_schemes = array ("http", "https");
+	if (!in_array ($scheme, $allowed_schemes, true)) {
+		throw new Exception ("URL scheme '${scheme}' is not allowed; only http and https are permitted");
+	}
+	$host = parse_url ($url, PHP_URL_HOST);
+	if ($host === null || $host === false || $host === "") {
+		throw new Exception ("URL is missing a host: ${url}");
+	}
+	return $url;
+}
+
 function xor_byte_array ($a1, $a2) {
 	if (count ($a1) != count ($a2)) {
 		throw new Exception ("Arrays are different length");
@@ -44,6 +70,11 @@ function make_call ($token, $iv, $url = null) {
 	if (is_null ($url)) {
 		$body = check_token (json_encode ($data));
 	} else {
+		# Re-validate the URL on every call so a malformed or unsafe value
+		# can never reach curl_setopt(), even if make_call() is invoked
+		# from a code path that bypassed the initial CLI validation.
+		$url = validate_url ($url);
+
 		$ch = curl_init();
 
 		curl_setopt($ch, CURLOPT_URL, $url);
@@ -53,6 +84,17 @@ function make_call ($token, $iv, $url = null) {
 
 		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 		curl_setopt($ch, CURLOPT_HEADER, true);
+
+		# Defence-in-depth: restrict curl to HTTP/HTTPS only and refuse
+		# to follow redirects so the request cannot be silently rerouted
+		# to a different (and possibly internal) host or scheme.
+		if (defined ('CURLOPT_PROTOCOLS')) {
+			curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+		}
+		if (defined ('CURLOPT_REDIR_PROTOCOLS')) {
+			curl_setopt($ch, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+		}
+		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
 
 		$response = curl_exec($ch);
 
@@ -309,7 +351,14 @@ To test locally, pass --local, otherwise pass the IV, token and URL for the remo
 
 	$token = $options['token'];
 	$iv = $options['iv'];
-	$url = $options['url'];
+	try {
+		# Validate and allowlist the URL scheme up front to prevent SSRF
+		# via dangerous schemes (file://, gopher://, dict://, etc.).
+		$url = validate_url ($options['url']);
+	} catch (Exception $exp) {
+		print "Invalid --url value: " . $exp->getMessage () . "\n";
+		exit;
+	}
 } else {
 	print "Either specify --local or provide the IV, token and URL\n\n";
 	exit;
