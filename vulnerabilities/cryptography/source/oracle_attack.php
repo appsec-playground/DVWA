@@ -29,6 +29,34 @@ function zero_array($length) {
 	return $array;
 }
 
+function validate_target_url ($url) {
+	# Validate the URL syntactically.
+	if (!is_string ($url) || filter_var ($url, FILTER_VALIDATE_URL) === false) {
+		throw new Exception ("Invalid URL supplied");
+	}
+
+	$parts = parse_url ($url);
+	if ($parts === false || empty ($parts['scheme']) || empty ($parts['host'])) {
+		throw new Exception ("Invalid URL supplied");
+	}
+
+	# Only HTTP / HTTPS schemes are allowed to defend against
+	# things like file://, gopher://, dict:// etc. being used as
+	# Server-Side Request Forgery (SSRF) payloads.
+	$scheme = strtolower ($parts['scheme']);
+	if ($scheme !== 'http' && $scheme !== 'https') {
+		throw new Exception ("URL scheme must be http or https");
+	}
+
+	# Reject embedded credentials which can be abused to obscure
+	# the real target of the request.
+	if (isset ($parts['user']) || isset ($parts['pass'])) {
+		throw new Exception ("URLs with embedded credentials are not allowed");
+	}
+
+	return $url;
+}
+
 function make_call ($token, $iv, $url = null) {
 	# This maps the IV byte array down to a string
 	$iv_string = implode(array_map("chr", $iv));
@@ -44,9 +72,23 @@ function make_call ($token, $iv, $url = null) {
 	if (is_null ($url)) {
 		$body = check_token (json_encode ($data));
 	} else {
+		# Re-validate on every call so that a bad URL cannot slip
+		# through if make_call is invoked from another entry point.
+		$url = validate_target_url ($url);
+
 		$ch = curl_init();
 
 		curl_setopt($ch, CURLOPT_URL, $url);
+		# Restrict the protocols curl is willing to speak (and follow
+		# on redirects) to HTTP/HTTPS only. Without this, a redirect
+		# response could pivot the request to file://, gopher://, etc.
+		if (defined ('CURLPROTO_HTTP') && defined ('CURLPROTO_HTTPS')) {
+			$allowed_protocols = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+			curl_setopt($ch, CURLOPT_PROTOCOLS, $allowed_protocols);
+			curl_setopt($ch, CURLOPT_REDIR_PROTOCOLS, $allowed_protocols);
+		}
+		# Do not silently follow redirects to attacker-chosen hosts.
+		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
 		curl_setopt($ch, CURLOPT_HTTPHEADER, array('Content-Type:application/json', 'Accept:application/json'));
 		curl_setopt($ch, CURLOPT_POST, 1);
 		curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode ($data));
@@ -309,7 +351,16 @@ To test locally, pass --local, otherwise pass the IV, token and URL for the remo
 
 	$token = $options['token'];
 	$iv = $options['iv'];
-	$url = $options['url'];
+	# Validate the user-supplied URL up-front so we never pass
+	# an arbitrary value to curl. This blocks Server-Side Request
+	# Forgery (SSRF) payloads such as file://, gopher://, or URLs
+	# with embedded credentials before any request is issued.
+	try {
+		$url = validate_target_url ($options['url']);
+	} catch (Exception $exp) {
+		print "Invalid --url argument: " . $exp->getMessage () . "\n";
+		exit;
+	}
 } else {
 	print "Either specify --local or provide the IV, token and URL\n\n";
 	exit;
